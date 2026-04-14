@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>Gemini Soundvision Converter v3 (Precision Match)</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; padding: 40px; background: #f4f7f6; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 600px; background: white; padding: 30px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        h2 { color: #333; margin-top: 0; border-bottom: 2px solid #007bff; padding-bottom: 10px; }
+        .instructions { background: #e9ecef; padding: 15px; border-radius: 6px; font-size: 13px; color: #555; margin-bottom: 20px; }
+        .upload-btn-wrapper { position: relative; overflow: hidden; display: inline-block; width: 100%; margin-bottom: 20px; }
+        .btn { border: 2px dashed #007bff; color: #007bff; background-color: white; padding: 20px; border-radius: 8px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; text-align: center; transition: 0.2s; }
+        .btn:hover { background-color: #f1f8ff; }
+        input[type=file] { font-size: 100px; position: absolute; left: 0; top: 0; opacity: 0; cursor: pointer; height: 100%; width: 100%; }
+        button.process { background: #007bff; color: white; border: none; padding: 15px; border-radius: 8px; font-size: 16px; font-weight: bold; width: 100%; cursor: pointer; }
+        button.process:hover { background: #0056b3; }
+        #status { margin-top: 15px; font-size: 13px; color: #666; font-family: monospace; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>OBJ to Soundvision (Exact Match)</h2>
+        <div class="instructions">
+            This tool mimics the <b>SU4SV v7.0</b> format exactly.<br>
+            &bull; Preserves exact headers.<br>
+            &bull; Maps Z-Depth to Y-Width (Soundvision Standard).<br>
+            &bull; Splits Quads into Triangles automatically.
+        </div>
+
+        <div class="upload-btn-wrapper">
+            <button class="btn">📂 Click to Select OBJ File</button>
+            <input type="file" id="fileInput" accept=".obj" onchange="document.querySelector('.btn').innerText = this.files[0].name">
+        </div>
+
+        <button class="process" onclick="processFile()">Convert & Download</button>
+        <div id="status"></div>
+    </div>
+
+    <script>
+        function log(msg) { document.getElementById('status').innerText = msg; }
+
+        function processFile() {
+            const fileInput = document.getElementById('fileInput');
+            if (!fileInput.files[0]) return log("Please select an OBJ file first.");
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const lines = e.target.result.split('\n');
+                let vertices = [];
+                let faces = [];
+                
+                // 1. Parse OBJ
+                lines.forEach(line => {
+                    const p = line.trim().split(/\s+/);
+                    if (p[0] === 'v') {
+                        // Store exactly as is. We remap later.
+                        vertices.push({ x: parseFloat(p[1]), y: parseFloat(p[2]), z: parseFloat(p[3]) });
+                    } else if (p[0] === 'f') {
+                        faces.push(p.slice(1).map(v => parseInt(v.split('/')[0]) - 1));
+                    }
+                });
+
+                // 2. Prepare Output with EXACT Header Match
+                let output = [
+                    '"; Exported by SU4SV v7.0"', // Mimic the official tag to ensure compatibility
+                    '"; "',
+                    '";   using Outside is front (white)"',
+                    '";   using Name By Layer"',
+                    '";   using Visible Entities"',
+                    '";"',
+                    '";"',
+                    '";"',
+                    '"; LengthUnit","m"',
+                    '";"'
+                ];
+
+                let triCount = 1;
+
+                faces.forEach(face => {
+                    // Triangulate Quads/N-Gons: (0, 1, 2), (0, 2, 3), etc.
+                    for (let i = 1; i < face.length - 1; i++) {
+                        let triIndices = [face[0], face[i], face[i+1]];
+                        
+                        // REVERSE Winding for Soundvision? 
+                        // Since we swap Y/Z axes (determinant flip), we usually need to reverse 
+                        // vertices to keep the face pointing "out".
+                        triIndices.reverse();
+
+                        output.push(`"Label","Layer0 ${String(triCount).padStart(3, '0')}"`);
+                        
+                        triIndices.forEach(idx => {
+                            const v = vertices[idx];
+                            // MAPPING based on your "Correct" vs "OBJ" files:
+                            // OBJ X (16.15) -> TXT X (16.15)
+                            // OBJ Z (-0.003) -> TXT Y (approx 0)  <-- SWAP
+                            // OBJ Y (3.65)   -> TXT Z (approx 3.6) <-- SWAP
+                            
+                            // High precision (10 decimals) to match official file
+                            output.push(`${v.x.toFixed(10)},${v.z.toFixed(10)},${v.y.toFixed(10)}`);
+                        });
+                        output.push('";"');
+                        triCount++;
+                    }
+                });
+
+                // 3. Download
+                const blob = new Blob([output.join('\n')], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileInput.files[0].name.replace('.obj', '_SV_Import.txt');
+                a.click();
+                
+                log(`Done! Converted ${faces.length} faces into ${triCount-1} triangles.`);
+            };
+            reader.readAsText(fileInput.files[0]);
+        }
+    </script>
+</body>
+</html>
